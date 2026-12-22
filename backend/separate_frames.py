@@ -41,17 +41,13 @@ def video_to_frames(video_path, frames_dir, shortcode):
     if not os.path.exists(video_path):
         return
 
-    # Aim to save enough frames to allow selecting 30 relevant ones across the video
-    # Save roughly up to 300 frames, spaced evenly; fallback to 1 fps for short/unknown videos
+    # Select the first source frame in each time slot. The fps filter
+    # duplicates frames when the requested rate exceeds the input rate.
     target_saved_frames = 300
-
     duration_sec = _get_video_duration_seconds(video_path)
-    if duration_sec and duration_sec > 0:
-        fps = max(target_saved_frames / duration_sec, 0.1)  # avoid zero
-    else:
-        fps = 1.0
+    interval = duration_sec / target_saved_frames if duration_sec else 1.0
+    select = f"select='isnan(prev_selected_t)+gt(floor(t/{interval}),floor(prev_selected_t/{interval}))'"
 
-    # Build ffmpeg command to extract frames using fps filter
     ffmpeg_exe = iio_ffmpeg.get_ffmpeg_exe()
 
     # Ensure ffmpeg-friendly path separators for the output pattern
@@ -67,11 +63,13 @@ def video_to_frames(video_path, frames_dir, shortcode):
         "-i",
         video_path,
         "-vf",
-        f"fps={fps:.6f}",
+        select,
+        "-vsync", "vfr",
+        "-frames:v", str(target_saved_frames),
         output_pattern,
     ]
 
-    print(f"Running ffmpeg: fps={fps:.4f}, output={output_folder}")
+    print(f"Running ffmpeg: interval={interval:.4f}s, output={output_folder}")
     try:
         result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
         if result.returncode != 0:
